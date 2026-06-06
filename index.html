@@ -656,20 +656,32 @@ async function refreshMktPrices() {
         const fuzzy    = result.fuzzy_used || {};
 
         // ── 3. Update table cells ───────────────────────────────────────────
-        let updated = 0;
+        let updated       = 0;
+        let totalMktValue = 0;   // accumulate live market value across all rows
+        let totalInvested = 0;   // accumulate cost basis across all rows
+
         rows.forEach(row => {
             const sym   = row.dataset.code;
             const price = prices[sym];
-            if (price == null) return;
+
+            const qty     = parseFloat(row.dataset.qty || 0);
+            const avgCost = parseFloat(row.dataset.avg || 0);
+            const cost    = qty * avgCost;   // this row's investment cost
+
+            if (price == null) {
+                // No live price — still count whatever is already shown so KPI stays consistent
+                const existingVal = parseFloat((row.querySelector('.cell-mkt-value') || {}).textContent?.replace(/[^\d.-]/g, '') || 0);
+                totalMktValue += existingVal;
+                totalInvested += cost;
+                return;
+            }
 
             const mktCell = row.querySelector('.cell-mkt-price');
             if (mktCell) { mktCell.textContent = fmt(price); updated++; }
 
-            const qty     = parseFloat(row.dataset.qty || 0);
-            const avgCost = parseFloat(row.dataset.avg || 0);
             const mktVal  = qty * price;
-            const pl      = mktVal - qty * avgCost;
-            const gainPct = avgCost > 0 ? ((pl / (qty * avgCost)) * 100).toFixed(2) : '0.00';
+            const pl      = mktVal - cost;
+            const gainPct = cost > 0 ? ((pl / cost) * 100).toFixed(2) : '0.00';
             const cls     = pl >= 0 ? 'positive' : 'negative';
 
             const valCell = row.querySelector('.cell-mkt-value');
@@ -678,7 +690,21 @@ async function refreshMktPrices() {
             if (valCell)  valCell.textContent  = fmt(mktVal);
             if (plCell)  { plCell.textContent  = fmt(pl);       plCell.className  = `cell-pl ${cls}`; }
             if (pctCell) { pctCell.textContent = `${gainPct}%`; pctCell.className = `cell-gain ${cls}`; }
+
+            totalMktValue += mktVal;
+            totalInvested += cost;
         });
+
+        // ── 3b. Update KPI cards with live totals ───────────────────────────
+        const totalPL  = totalMktValue - totalInvested;
+        const pct      = totalInvested > 0 ? ((totalPL / totalInvested) * 100).toFixed(2) : '0.00';
+        const plClass  = totalPL >= 0 ? 'positive' : 'negative';
+
+        document.getElementById('kpi-value').textContent = fmt(totalMktValue);
+
+        const plEl = document.getElementById('kpi-pl');
+        plEl.textContent = `${fmt(totalPL)} (${pct}%)`;
+        plEl.className   = `stat-value ${plClass}`;
 
         // ── 4. Persist new prices to backend (best-effort) ──────────────────
         try {
